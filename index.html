@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Quét Dịch Chat · Dùng thử</title>
+<style>
+:root{color-scheme:light dark;--bg:#f1f6f5;--surface:#fff;--text:#13302d;--muted:#486761;--border:#cddfd9;--soft:#e5f2ee;--accent:#00695c;--on:#fff;--danger:#9d2d39}
+@media (prefers-color-scheme:dark){:root{--bg:#12201e;--surface:#182a27;--text:#edf9f5;--muted:#b2ccc4;--border:#36564e;--soft:#233e37;--accent:#9be1cb;--on:#10352b;--danger:#ffadb6}}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 system-ui,-apple-system,sans-serif}
+header,main,footer{max-width:940px;margin:auto;padding:14px 16px}
+h1{font-size:25px;margin:8px 0 2px}h2{font-size:16px;margin:0 0 8px}p{margin:0}
+.muted,footer{color:var(--muted);font-size:13px}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:14px;min-width:0}
+main{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));align-items:start}
+.wide{grid-column:1/-1}
+button{font:600 13px system-ui,sans-serif;padding:8px 11px;border-radius:8px;border:1px solid var(--border);background:var(--surface);color:var(--text);cursor:pointer}
+button:hover:not(:disabled){background:var(--soft)}button:disabled{opacity:.5;cursor:default}
+button.primary,button.primary:hover:not(:disabled){background:var(--accent);border-color:var(--accent);color:var(--on)}
+textarea,input{width:100%;font:inherit;color:var(--text);background:var(--surface);border:1px solid var(--border);border-radius:9px;padding:8px 10px}
+.row{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.row input{flex:1;min-width:150px;width:auto}
+ol{list-style:none;margin:0;padding:0;display:grid;gap:7px;max-height:300px;overflow:auto}
+li{padding:8px 11px;border-radius:10px;background:var(--soft);white-space:pre-wrap;overflow-wrap:anywhere;justify-self:start;max-width:90%}
+li.me{justify-self:end;background:var(--accent);color:var(--on)}
+#vi li{max-width:100%;justify-self:stretch}
+#result{background:var(--soft);border-radius:9px;padding:8px 10px;min-height:42px;margin:8px 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.error{color:var(--danger)}
+</style>
+</head>
+<body>
+<header>
+  <h1>Quét Dịch Chat</h1>
+  <p class="muted">Bản dùng thử: đọc tin tiếng Anh của khách bằng tiếng Việt, trả lời bằng tiếng Việt và gửi đi bằng tiếng Anh.</p>
+</header>
+<main>
+  <section class="card wide">
+    <button id="enable" class="primary" type="button">1. Bấm để bật dịch Anh ↔ Việt</button>
+    <p id="status" class="muted" role="status">Lần đầu trình duyệt cần tải bộ ngôn ngữ, có thể mất vài phút.</p>
+  </section>
+
+  <section class="card">
+    <h2>Khung chat mẫu</h2>
+    <ol id="chat" aria-live="polite"></ol>
+    <p class="muted" style="margin-top:10px">2. Đóng vai khách: chọn một tin mẫu hoặc tự gõ tiếng Anh.</p>
+    <div class="row" id="samples">
+      <button type="button">Hello, can you send me the price list?</button>
+      <button type="button">When can you ship 500 kg of coffee beans?</button>
+      <button type="button">The last order arrived late. What happened?</button>
+    </div>
+    <form class="row" id="customer">
+      <input id="en" aria-label="Tin của khách bằng tiếng Anh" placeholder="Customer message…" maxlength="1000">
+      <button>Khách gửi</button>
+    </form>
+    <form class="row" id="send">
+      <input id="box" aria-label="Ô soạn tin trên khung chat" placeholder="Ô soạn trên khung chat" maxlength="4000">
+      <button class="primary">Gửi</button>
+    </form>
+  </section>
+
+  <section class="card">
+    <h2>Tin đến (tiếng Việt)</h2>
+    <p id="empty" class="muted">Bản tiếng Việt của tin khách gửi sẽ hiện ở đây.</p>
+    <ol id="vi" aria-live="polite"></ol>
+    <h2 style="margin-top:16px">3. Trả lời bằng tiếng Việt</h2>
+    <textarea id="draft" rows="3" maxlength="2000" spellcheck="false" placeholder="Ví dụ: Chào anh, tôi gửi bảng giá trong chiều nay."></textarea>
+    <div id="result" class="muted">Bản tiếng Anh sẽ hiện ở đây.</div>
+    <p class="muted">Bản dịch tự điền vào ô soạn của khung chat. Xem lại rồi bấm Gửi.</p>
+  </section>
+</main>
+<footer>Việc dịch chạy ngay trên máy bạn bằng bộ dịch của Chrome; trang này không gửi nội dung đi đâu. Cần Google Chrome bản mới trên máy tính. Khung chat ở đây chỉ là mẫu, không nối với Zalo hay Telegram.</footer>
+<script>
+const $ = id => document.getElementById(id);
+let toVi, toEn, timer, revision = 0;
+const waiting = [];
+
+function status(text, error = false) {
+  $("status").textContent = text;
+  $("status").className = error ? "error" : "muted";
+}
+
+function add(list, text, me = false) {
+  const item = document.createElement("li");
+  item.textContent = text;
+  if (me) item.className = "me";
+  list.append(item);
+  list.scrollTop = list.scrollHeight;
+  return item;
+}
+
+async function translateInto(item, text) {
+  try { item.textContent = await toVi.translate(text); }
+  catch { item.textContent = "Chưa dịch được tin này."; }
+}
+
+function customerSays(text) {
+  add($("chat"), text);
+  $("empty").hidden = true;
+  const item = add($("vi"), toVi ? "Đang dịch…" : "Bấm nút bật dịch ở trên để đọc tin này.");
+  if (toVi) translateInto(item, text);
+  else waiting.push([item, text]);
+}
+
+async function translateDraft() {
+  const mine = ++revision;
+  const text = $("draft").value.trim();
+  $("box").value = "";
+  if (!text || !toEn) {
+    $("result").textContent = text ? "Bấm nút bật dịch ở trên trước." : "Bản tiếng Anh sẽ hiện ở đây.";
+    return;
+  }
+  $("result").textContent = "Đang dịch…";
+  try {
+    const english = await toEn.translate(text);
+    if (mine !== revision) return;
+    $("result").textContent = english;
+    $("box").value = english;
+  } catch {
+    if (mine === revision) $("result").textContent = "Chưa dịch được. Hãy thử câu ngắn hơn.";
+  }
+}
+
+function schedule() {
+  clearTimeout(timer);
+  revision++;
+  $("box").value = "";
+  timer = setTimeout(translateDraft, 550);
+}
+
+async function enable() {
+  $("enable").disabled = true;
+  status("Đang chuẩn bị bộ ngôn ngữ trên máy…");
+  const create = (sourceLanguage, targetLanguage) => Translator.create({
+    sourceLanguage, targetLanguage,
+    monitor(m) {
+      m.addEventListener("downloadprogress", e => status(`Đang tải ngôn ngữ · ${Math.floor(e.loaded * 100)}%`));
+    }
+  });
+  // Both are started inside one click; a second click retries whichever still needs one.
+  const [a, b] = await Promise.allSettled([toVi || create("en", "vi"), toEn || create("vi", "en")]);
+  if (a.status === "fulfilled") toVi = a.value;
+  if (b.status === "fulfilled") toEn = b.value;
+  if (toVi) waiting.splice(0).forEach(([item, text]) => translateInto(item, text));
+  if (toEn && $("draft").value.trim()) translateDraft();
+  if (toVi && toEn) {
+    $("enable").textContent = "Đã bật dịch ✓";
+    status("Sẵn sàng. Làm tiếp bước 2.");
+  } else {
+    $("enable").disabled = false;
+    $("enable").textContent = "Bấm thêm lần nữa để bật nốt";
+    status("Chưa bật đủ hai chiều dịch. Bấm nút lần nữa; nếu vẫn lỗi, hãy kiểm tra mạng và cập nhật Chrome.", true);
+  }
+}
+
+$("enable").addEventListener("click", enable);
+$("samples").addEventListener("click", e => { if (e.target.tagName === "BUTTON") customerSays(e.target.textContent); });
+$("customer").addEventListener("submit", e => {
+  e.preventDefault();
+  const text = $("en").value.trim();
+  if (text) { customerSays(text); $("en").value = ""; }
+});
+$("send").addEventListener("submit", e => {
+  e.preventDefault();
+  const text = $("box").value.trim();
+  if (!text) return;
+  add($("chat"), text, true);
+  clearTimeout(timer);
+  revision++;
+  $("box").value = $("draft").value = "";
+  $("result").textContent = "Bản tiếng Anh sẽ hiện ở đây.";
+});
+$("draft").addEventListener("input", e => { if (!e.isComposing) schedule(); });
+$("draft").addEventListener("compositionend", schedule);
+
+if (!("Translator" in self)) {
+  $("enable").disabled = true;
+  status("Trình duyệt này chưa có bộ dịch. Hãy mở trang bằng Google Chrome bản mới trên máy tính (điện thoại chưa dùng được).", true);
+}
+</script>
+</body>
+</html>
